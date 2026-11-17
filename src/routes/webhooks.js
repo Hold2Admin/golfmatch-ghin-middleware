@@ -113,7 +113,7 @@ function assertWebhookToken(req, tokenEnvKey) {
 
 async function forwardWebhookPayload(callbackUrlEnvKey, payload, forwardHeaders = {}, traceContext = {}) {
   const callbackUrl = process.env[callbackUrlEnvKey];
-  const callbackApiKey = process.env.GHIN_MIDDLEWARE_API_KEY || process.env.MIDDLEWARE_API_KEY;
+  const callbackApiKey = process.env.GHIN_MIDDLEWARE_API_KEY;
 
   if (!callbackUrl) {
     throw Object.assign(new Error(`${callbackUrlEnvKey} is not configured.`), {
