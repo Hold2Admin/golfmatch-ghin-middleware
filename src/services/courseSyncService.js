@@ -17,7 +17,6 @@ const courseCachePolicy = require('./courseCachePolicy');
 const { readId, readCourseId, readGhinTeeId } = require('../utils/usgaIds');
 
 const logger = createLogger('courseSyncService');
-const CACHE_TTL_DAYS = courseCachePolicy.LEGACY_TTL_DAYS;
 let cacheTablesEnsured = false;
 let cacheWritesInFlight = 0;
 const cacheWriteWaiters = [];
@@ -891,7 +890,7 @@ function validateCourseMirrorShape(course) {
   }
 
   tees.forEach((tee, teeIndex) => {
-    const teeId = readId(tee.teeId, `Course ${courseId} tees[${teeIndex}] ghinTeeId`);
+    readId(tee.teeId, `Course ${courseId} tees[${teeIndex}] ghinTeeId`);
     const teeName = String(tee?.teeName || '').trim();
     const holes = Array.isArray(tee?.holes) ? tee.holes : [];
     const seenHoleNumbers = new Set();
@@ -1181,7 +1180,7 @@ async function upsertCourseToCache(course, hashes = {}, options = {}) {
   } catch (error) {
     try {
       await tx.rollback();
-    } catch (_) {
+    } catch {
       // ignore rollback errors when already completed
     }
     throw error;
@@ -1255,7 +1254,7 @@ async function bulkUpsertCoursesToCache(courses, options = {}) {
     } catch (error) {
       try {
         await tx.rollback();
-      } catch (_) {
+      } catch {
         // ignore rollback errors when already completed
       }
       throw error;

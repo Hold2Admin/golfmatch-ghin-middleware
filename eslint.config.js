@@ -9,6 +9,10 @@ module.exports = [
       ecmaVersion: 2023,
       sourceType: 'commonjs',
       globals: globals.node
+    },
+    rules: {
+      // Express error handlers need all four params; rest-sibling destructuring drops keys on purpose.
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', ignoreRestSiblings: true }]
     }
   },
   {

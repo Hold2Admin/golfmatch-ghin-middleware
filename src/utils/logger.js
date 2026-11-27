@@ -37,7 +37,7 @@ class AppInsightsTraceTransport extends winston.Transport {
           properties
         });
       }
-    } catch (_) {
+    } catch {
       // never let telemetry break logging
     }
     callback();

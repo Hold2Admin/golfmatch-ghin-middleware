@@ -27,8 +27,10 @@ function poolStats() {
 function sqlLabel(text) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   const verb = (flat.match(/^(?:WITH\b.*?\)\s*)?(\w+)/i) || [])[1] || 'SQL';
-  const table = (flat.match(/\b(?:FROM|INTO|UPDATE|MERGE(?:\s+INTO)?|JOIN|TABLE)\s+([\w.\[\]#]+)/i) || [])[1] || '';
-  return `${verb.toUpperCase()} ${table}`.trim();
+  // Statements like SELECT 1 name no table; the label is then the verb alone.
+  const tableMatch = flat.match(/\b(?:FROM|INTO|UPDATE|MERGE(?:\s+INTO)?|JOIN|TABLE)\s+([\w.[\]#]+)/i);
+  const namesTable = tableMatch !== null;
+  return namesTable ? `${verb.toUpperCase()} ${tableMatch[1]}` : verb.toUpperCase();
 }
 
 let mssqlInstrumented = false;
@@ -197,7 +199,7 @@ async function checkHealth() {
 
   try {
     const dbConfig = getRuntimeDbConfig();
-    const result = await pool.request().query('SELECT 1 AS health');
+    await pool.request().query('SELECT 1 AS health');
     return { 
       status: 'healthy', 
       connected: true,

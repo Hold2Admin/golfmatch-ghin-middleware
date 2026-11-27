@@ -25,21 +25,6 @@ function formatStartupMessage(symbol, color, message) {
   return `${color}${symbol}${ansi.reset} ${message}`;
 }
 
-function parseBoolean(value) {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  if (normalized === 'true' || normalized === '1' || normalized === 'yes') {
-    return true;
-  }
-  if (normalized === 'false' || normalized === '0' || normalized === 'no') {
-    return false;
-  }
-
-  return null;
-}
 
 async function getFirstSecret(client, names) {
   for (const name of names) {

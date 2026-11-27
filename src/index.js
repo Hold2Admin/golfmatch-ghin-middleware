@@ -241,7 +241,7 @@ function redactUrlSecrets(urlValue) {
       return u.toString();
     }
     return `${u.pathname}${u.search}${u.hash}`;
-  } catch (_) {
+  } catch {
     return String(urlValue).replace(/([?&]token=)[^&]*/gi, '$1REDACTED');
   }
 }
@@ -374,7 +374,7 @@ app.use((req, res) => {
 });
 
 // Global error handler
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   logger.error('Unhandled error', { error: err.message, stack: err.stack });
   const reply = readCaughtErrorReply(err, {
     status: 500,

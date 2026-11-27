@@ -74,7 +74,7 @@ function scrubTelemetrySecrets(envelope) {
     if (data.name) data.name = scrub(data.name);
     if (data.target) data.target = scrub(data.target);
     if (data.data) data.data = scrub(data.data);
-  } catch (_) {
+  } catch {
     // never block telemetry on scrub failure
   }
   return true;
