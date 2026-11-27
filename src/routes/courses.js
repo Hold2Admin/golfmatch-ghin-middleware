@@ -431,59 +431,6 @@ router.post(
 );
 
 /**
- * POST /api/v1/courses/import
- * Import a GHIN course into Fore Play database
- */
-router.post(
-  '/import',
-  [
-    body('ghinCourseId').isString().trim().notEmpty(),
-    body('selectTees').isArray({ min: 1 }),
-    body('selectTees.*.ghinTeeId').isString().trim().notEmpty(),
-    body('selectTees.*.gender').isIn(['M', 'W']),
-    body('callbackUrl').isURL()
-  ],
-  async (req, res) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-      return sendErrorReply(res, 400, {
-        code: 'INVALID_REQUEST',
-        message: 'Invalid import request',
-        details: errors.array()
-      });
-    }
-
-    const { ghinCourseId, selectTees, callbackUrl } = req.body;
-
-    try {
-      logger.info(`Importing course ${ghinCourseId}`, { selectTees });
-
-      // TODO: Create import job in database
-      // TODO: Fetch course from GHIN
-      // TODO: Transform data
-      // TODO: POST to callbackUrl
-      // TODO: Store mapping
-
-      // For now, return mock response
-      const jobId = require('crypto').randomUUID();
-
-      res.status(202).json({
-        importJobId: jobId,
-        status: 'processing',
-        estimatedCompletionSeconds: 5
-      });
-    } catch (error) {
-      logger.error('Course import error', { error: error.message });
-      sendErrorReply(res, 500, {
-        code: 'IMPORT_FAILED',
-        message: 'Failed to import course',
-        retryable: true
-      });
-    }
-  }
-);
-
-/**
  * GET /api/v1/courses/state/:state
  * Lightweight listing of courses by state (preview format)
  */

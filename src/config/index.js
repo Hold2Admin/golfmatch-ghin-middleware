@@ -104,12 +104,6 @@ module.exports = {
     searchTTL: parseInt(process.env.SEARCH_CACHE_TTL) || 3600 // 1 hour
   },
 
-  // Security
-  security: {
-    apiKeyHashSecret: process.env.API_KEY_HASH_SECRET,
-    middlewareSecret: process.env.GHIN_MIDDLEWARE_SECRET
-  },
-
   // Logging
   logging: {
     level: process.env.LOG_LEVEL || 'info',

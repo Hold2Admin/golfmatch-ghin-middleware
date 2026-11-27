@@ -94,7 +94,6 @@ src/
 - `GET /courses/:ghinCourseId` - Fetch course data
 - `GET /courses/:ghinCourseId/posting-season` - Fetch posting-season metadata for score-post validation
 - `POST /courses/search` - Search courses
-- `POST /courses/import` - Import course to Fore Play (callback-based import job)
 - `GET /courses/state/:state` - Lightweight course listing by state
 - `GET /courses/:ghinCourseId/tees` - Return normalized tees for a course
 - `GET /courses/:ghinCourseId/holes` - Return normalized hole baselines for a selected tee/gender

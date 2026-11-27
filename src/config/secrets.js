@@ -26,18 +26,46 @@ function formatStartupMessage(symbol, color, message) {
 }
 
 
-async function getFirstSecret(client, names) {
-  for (const name of names) {
-    try {
-      const secret = await client.getSecret(name);
-      if (secret?.value && String(secret.value).trim()) {
-        return String(secret.value).trim();
-      }
-    } catch (_) {
-      // Try next candidate name.
-    }
+// Every secret the middleware runs on, keyed by the process.env name it is published under.
+// Each one exists in golfmatch-secrets; a read that fails or comes back blank stops startup.
+const KEY_VAULT_SECRET_NAMES = {
+  APPLICATIONINSIGHTS_CONNECTION_STRING: 'applicationinsights-connection-string',
+  GHIN_SANDBOX_EMAIL: 'GHIN-SANDBOX-EMAIL',
+  GHIN_SANDBOX_PASSWORD: 'GHIN-SANDBOX-PASSWORD',
+  GHIN_API_BASE_URL: 'GHIN-API-BASE-URL',
+  GHIN_MIDDLEWARE_API_KEY: 'GHIN-MIDDLEWARE-API-KEY',
+  GHIN_COURSE_WEBHOOK_URL: 'GHIN-COURSE-WEBHOOK-URL',
+  GHIN_COURSE_WEBHOOK_TOKEN: 'GHIN-COURSE-WEBHOOK-TOKEN',
+  GHIN_GPA_WEBHOOK_URL: 'GHIN-GPA-WEBHOOK-URL',
+  GHIN_GPA_WEBHOOK_TOKEN: 'GHIN-GPA-WEBHOOK-TOKEN',
+  GHIN_WEBHOOK_BASE_URL: 'GHIN-WEBHOOK-BASE-URL',
+  GHIN_IMPORT_CALLBACK_URL: 'GHIN-IMPORT-CALLBACK-URL',
+  GHIN_GPA_CALLBACK_URL: 'GHIN-GPA-CALLBACK-URL',
+  GROK_BOT_EVENT_WEBHOOK_URL: 'GROK-BOT-EVENT-WEBHOOK-URL',
+  GROK_BOT_EVENT_WEBHOOK_AUTHORIZATION: 'GROK-BOT-EVENT-WEBHOOK-AUTHORIZATION',
+  GHIN_CACHE_DB_SERVER: 'GHIN-CACHE-DB-SERVER',
+  GHIN_CACHE_DB_NAME: 'GHIN-CACHE-DB-NAME',
+  GHIN_CACHE_DB_USER: 'GHIN-CACHE-DB-USER',
+  GHIN_CACHE_DB_PASSWORD: 'GHIN-CACHE-DB-PASSWORD',
+  AZURE_SQL_USER: 'AZURE-SQL-USER',
+  AZURE_SQL_PASSWORD: 'AZURE-SQL-PASSWORD',
+  AZURE_SQL_SERVER: 'AZURE-SQL-SERVER',
+  AZURE_SQL_DATABASE: 'AZURE-SQL-DATABASE',
+  REDIS_PASSWORD: 'REDIS-PASSWORD'
+};
+
+async function readSecret(client, secretName) {
+  let secret;
+  try {
+    secret = await client.getSecret(secretName);
+  } catch (error) {
+    throw new Error(`Key Vault secret ${secretName} could not be read: ${error.message}`);
   }
-  return null;
+  const value = String(secret.value).trim();
+  if (value.length === 0) {
+    throw new Error(`Key Vault secret ${secretName} is blank`);
+  }
+  return value;
 }
 
 /**
@@ -52,74 +80,15 @@ async function loadSecrets() {
   const client = new SecretClient(keyVaultUrl, credential);
 
   try {
-    const secretsPromise = Promise.all([
-      client.getSecret('applicationinsights-connection-string').catch(() => null),
-      client.getSecret('GHIN-SANDBOX-EMAIL').catch(() => null),
-      client.getSecret('GHIN-SANDBOX-PASSWORD').catch(() => null),
-      client.getSecret('GHIN-API-BASE-URL').catch(() => null),
-      client.getSecret('GHIN-MIDDLEWARE-API-KEY').catch(() => null),
-      client.getSecret('API-KEY-HASH-SECRET').catch(() => null),
-      client.getSecret('AZURE-SQL-USER').catch(() => null),
-      client.getSecret('AZURE-SQL-PASSWORD').catch(() => null),
-      client.getSecret('AZURE-SQL-SERVER').catch(() => null),
-      client.getSecret('AZURE-SQL-DATABASE').catch(() => null),
-      client.getSecret('REDIS-PASSWORD').catch(() => null)
-    ]);
+    const envKeys = Object.keys(KEY_VAULT_SECRET_NAMES);
+    const secretsPromise = Promise.all(envKeys.map((envKey) => readSecret(client, KEY_VAULT_SECRET_NAMES[envKey])));
 
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Key Vault timeout (30s)')), 30000)
+      setTimeout(() => reject(new Error('Key Vault timeout (30s)')), 30000).unref()
     );
 
-    const [appInsights, ghinEmail, ghinPassword, ghinBaseUrl, middlewareApiKey, apiKeySecret, sqlUser, sqlPassword, sqlServer, sqlDatabase, redisPassword] = 
-      await Promise.race([secretsPromise, timeoutPromise]);
-
-    const [cacheDbServer, cacheDbName, cacheDbUser, cacheDbPassword, ghinMiddlewareSecret] = await Promise.all([
-      getFirstSecret(client, ['GHIN-CACHE-DB-SERVER', 'GHIN_CACHE_DB_SERVER']),
-      getFirstSecret(client, ['GHIN-CACHE-DB-NAME', 'GHIN_CACHE_DB_NAME']),
-      getFirstSecret(client, ['GHIN-CACHE-DB-USER', 'GHIN_CACHE_DB_USER']),
-      getFirstSecret(client, ['GHIN-CACHE-DB-PASSWORD', 'GHIN_CACHE_DB_PASSWORD']),
-      client.getSecret('GHIN-MIDDLEWARE-SECRET').then((s) => s?.value?.trim() || null).catch(() => null)
-    ]);
-
-    const [courseWebhookUrl, courseWebhookToken, gpaWebhookUrl, gpaWebhookToken, webhookBaseUrl, importCallbackUrl, gpaCallbackUrl, grokBotEventWebhookUrl, grokBotEventWebhookAuthorization] = await Promise.all([
-      getFirstSecret(client, ['GHIN-COURSE-WEBHOOK-URL', 'GHIN_COURSE_WEBHOOK_URL']),
-      getFirstSecret(client, ['GHIN-COURSE-WEBHOOK-TOKEN', 'GHIN_COURSE_WEBHOOK_TOKEN']),
-      getFirstSecret(client, ['GHIN-GPA-WEBHOOK-URL', 'GHIN_GPA_WEBHOOK_URL']),
-      getFirstSecret(client, ['GHIN-GPA-WEBHOOK-TOKEN', 'GHIN_GPA_WEBHOOK_TOKEN']),
-      getFirstSecret(client, ['GHIN-WEBHOOK-BASE-URL', 'GHIN_WEBHOOK_BASE_URL']),
-      getFirstSecret(client, ['GHIN-IMPORT-CALLBACK-URL', 'GHIN_IMPORT_CALLBACK_URL']),
-      getFirstSecret(client, ['GHIN-GPA-CALLBACK-URL', 'GHIN_GPA_CALLBACK_URL']),
-      getFirstSecret(client, ['GROK-BOT-EVENT-WEBHOOK-URL', 'GROK_BOT_EVENT_WEBHOOK_URL']),
-      getFirstSecret(client, ['GROK-BOT-EVENT-WEBHOOK-AUTHORIZATION', 'GROK_BOT_EVENT_WEBHOOK_AUTHORIZATION'])
-    ])
-
-    secretsCache = {
-      APPLICATIONINSIGHTS_CONNECTION_STRING: appInsights?.value,
-      GHIN_SANDBOX_EMAIL: ghinEmail?.value,
-      GHIN_SANDBOX_PASSWORD: ghinPassword?.value,
-      GHIN_API_BASE_URL: ghinBaseUrl?.value,
-      GHIN_MIDDLEWARE_API_KEY: middlewareApiKey?.value,
-      GHIN_COURSE_WEBHOOK_URL: courseWebhookUrl,
-      GHIN_COURSE_WEBHOOK_TOKEN: courseWebhookToken,
-      GHIN_GPA_WEBHOOK_URL: gpaWebhookUrl,
-      GHIN_GPA_WEBHOOK_TOKEN: gpaWebhookToken,
-      GHIN_WEBHOOK_BASE_URL: webhookBaseUrl,
-      GHIN_IMPORT_CALLBACK_URL: importCallbackUrl,
-      GHIN_GPA_CALLBACK_URL: gpaCallbackUrl,
-      GROK_BOT_EVENT_WEBHOOK_URL: grokBotEventWebhookUrl,
-      GROK_BOT_EVENT_WEBHOOK_AUTHORIZATION: grokBotEventWebhookAuthorization,
-      API_KEY_HASH_SECRET: apiKeySecret?.value,
-      GHIN_CACHE_DB_SERVER: cacheDbServer,
-      GHIN_CACHE_DB_NAME: cacheDbName,
-      GHIN_CACHE_DB_USER: cacheDbUser,
-      GHIN_CACHE_DB_PASSWORD: cacheDbPassword,
-      GHIN_MIDDLEWARE_SECRET: ghinMiddlewareSecret,
-      AZURE_SQL_USER: sqlUser?.value,
-      AZURE_SQL_PASSWORD: sqlPassword?.value,
-      AZURE_SQL_SERVER: sqlServer?.value,
-      AZURE_SQL_DATABASE: sqlDatabase?.value,
-      REDIS_PASSWORD: redisPassword?.value
-    };
+    const values = await Promise.race([secretsPromise, timeoutPromise]);
+    secretsCache = Object.fromEntries(envKeys.map((envKey, index) => [envKey, values[index]]));
 
     console.log(formatStartupMessage('✅', ansi.green, 'Secrets loaded from Key Vault'));
     return secretsCache;
@@ -129,15 +98,6 @@ async function loadSecrets() {
   }
 }
 
-/**
- * Get a secret value
- */
-async function getSecret(key) {
-  const secrets = await loadSecrets();
-  return secrets[key] || process.env[key];
-}
-
 module.exports = {
-  loadSecrets,
-  getSecret
+  loadSecrets
 };

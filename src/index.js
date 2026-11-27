@@ -183,27 +183,21 @@ const { getRuntimeInfo } = safeRequire('./utils/runtimeInfo');
 
 async function initializeSecrets() {
   if (process.env.NODE_ENV === 'test') {
-    return { loaded: false, source: 'test' };
+    return;
   }
 
-  try {
-    const secrets = await loadSecrets();
-    Object.assign(process.env, secrets);
+  const secrets = await loadSecrets();
+  Object.assign(process.env, secrets);
 
-    // Sandbox override: GHIN_ENVIRONMENT=sandbox flips outbound GHIN calls to the
-    // sandbox endpoint. Default (nothing set) uses Key Vault's GHIN-API-BASE-URL,
-    // which is the staging URL.
-    if (process.env.GHIN_ENVIRONMENT === 'sandbox') {
-      process.env.GHIN_API_BASE_URL = 'https://app-sandbox.hcp2020.com/api/v1';
-    }
-
-    // Re-init if connection string only arrived via Key Vault secrets (local / missing App Setting).
-    initializeAppInsights();
-
-    return { loaded: true, source: 'key-vault-or-local' };
-  } catch (error) {
-    return { loaded: false, source: 'process-env', warning: error.message };
+  // Sandbox override: GHIN_ENVIRONMENT=sandbox flips outbound GHIN calls to the
+  // sandbox endpoint. Default (nothing set) uses Key Vault's GHIN-API-BASE-URL,
+  // which is the staging URL.
+  if (process.env.GHIN_ENVIRONMENT === 'sandbox') {
+    process.env.GHIN_API_BASE_URL = 'https://app-sandbox.hcp2020.com/api/v1';
   }
+
+  // Re-init if connection string only arrived via Key Vault secrets (local / missing App Setting).
+  initializeAppInsights();
 }
 
 const app = express();
@@ -398,11 +392,7 @@ async function bootstrap() {
     return;
   }
 
-  const secretStatus = await initializeSecrets();
-
-  if (secretStatus.warning) {
-    logger.warn('Secrets loader fallback in use', { warning: secretStatus.warning });
-  }
+  await initializeSecrets();
 
   // Lazy-initialize optional services in background (do not block readiness).
   setImmediate(async () => {
@@ -449,8 +439,6 @@ async function bootstrap() {
       bindDurationMs,
       dbConfigured,
       redisConfigured: Boolean(config.redis.host),
-      secretsLoaded: secretStatus.loaded,
-      secretsSource: secretStatus.source,
       reconciliationSchedulerEnabled: Boolean(reconciliationScheduler?.enabled),
       nextReconciliationRunAtUtc: reconciliationScheduler?.nextRunAtUtc || null,
       ratingsExpirySchedulerEnabled: Boolean(ratingsExpiryScheduler?.enabled),
@@ -468,7 +456,6 @@ async function bootstrap() {
           environment: config.env,
           ghinMode,
           dbConfigured: String(dbConfigured),
-          secretsLoaded: String(secretStatus.loaded),
           deploymentVersion: runtimeInfo.deploymentVersion,
           commitSha: runtimeInfo.commitSha || ''
         });

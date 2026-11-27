@@ -368,12 +368,9 @@ async function getDurableMetricsSnapshot(options = {}) {
     latestRun,
     recentRuns: runs,
     recentAlerts: alerts.map((row) => {
-      let parsedDetails = null;
-      try {
-        parsedDetails = row.detailsJson ? JSON.parse(row.detailsJson) : null;
-      } catch (_) {
-        parsedDetails = null;
-      }
+      // detailsJson is written as JSON.stringify(...) and may be NULL; JSON.parse(null) is null,
+      // and a corrupt row throws instead of showing as an alert with no details.
+      const parsedDetails = JSON.parse(row.detailsJson);
 
       return {
         id: row.id,
