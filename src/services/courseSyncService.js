@@ -2043,7 +2043,11 @@ async function getOrFetchCourseTimed(courseId, options, timing) {
   const hasPublic = snapshot.exists;
   const cacheFresh = hasPublic && courseCachePolicy.isCacheFresh(snapshot.courseRow);
   const hasRatings = snapshot.tees.some(cachedTeeRowHasRatings);
-  const ratingsFresh = cacheFresh && hasRatings;
+  // Every cached tee must carry today's ratings to serve the cache. A course left partly rated (Dogwood
+  // 37054 on 11/29/26: 2 of 14 tees rated by the ratings-only path before 2e1ea2b) goes back to USGA,
+  // so players see every tee instead of the rated few until the midnight expiry.
+  const everyTeeRated = snapshot.tees.length > 0 && snapshot.tees.every(cachedTeeRowHasRatings);
+  const ratingsFresh = cacheFresh && everyTeeRated;
   const snapshotFreshness = {
     fresh: cacheFresh,
     expiresAt: hasPublic ? snapshot.courseRow.expiresAt : null

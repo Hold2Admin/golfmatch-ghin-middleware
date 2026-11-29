@@ -17,8 +17,9 @@ const { getOrFetchCourse } = require('../src/services/courseSyncService');
 
 const COURSE_ID = '36545';
 
-function snapshotRecordsets({ expiresAt, rated }) {
+function snapshotRecordsets({ expiresAt, rated, goldRated }) {
   const rating = (value) => (rated ? value : null);
+  const goldRating = (value) => (goldRated ? value : null);
   return [
     [{
       courseId: COURSE_ID,
@@ -43,9 +44,9 @@ function snapshotRecordsets({ expiresAt, rated }) {
       },
       {
         teeId: '200', teeName: 'Gold', gender: 'F', teeSetSide: 'All18', isDefault: false,
-        courseRating18: null, slopeRating18: null, par18: 72, yardage18: 5200,
-        courseRatingF9: null, slopeRatingF9: null, parF9: 36, yardageF9: 2600,
-        courseRatingB9: null, slopeRatingB9: null, parB9: 36, yardageB9: 2600
+        courseRating18: goldRating(70.2), slopeRating18: goldRating(124), par18: 72, yardage18: 5200,
+        courseRatingF9: goldRating(35.1), slopeRatingF9: goldRating(123), parF9: 36, yardageF9: 2600,
+        courseRatingB9: goldRating(35.1), slopeRatingB9: goldRating(125), parB9: 36, yardageB9: 2600
       }
     ],
     [
@@ -105,7 +106,7 @@ test('ratings-only load reads the cache once, writes and mirrors together, and r
 
 test('a fresh rated cache is served from the one snapshot read without calling USGA', async () => {
   const expiresAt = new Date(Date.now() + 3600 * 1000);
-  database.queryRecordsets.mockResolvedValue(snapshotRecordsets({ expiresAt, rated: true }));
+  database.queryRecordsets.mockResolvedValue(snapshotRecordsets({ expiresAt, rated: true, goldRated: true }));
 
   const result = await getOrFetchCourse(COURSE_ID, { syncMirror: true });
 
@@ -115,6 +116,27 @@ test('a fresh rated cache is served from the one snapshot read without calling U
   expect(result.source).toBe('cache');
   expect(result.cacheFreshness).toEqual({ fresh: true, expiresAt });
   expect(result.course.tees.find((tee) => tee.ghinTeeId === '100').courseRating18).toBe(73.1);
+});
+
+test('a fresh cache with only some tees rated goes back to USGA and rates every tee', async () => {
+  database.queryRecordsets.mockResolvedValue(snapshotRecordsets({
+    expiresAt: new Date(Date.now() + 3600 * 1000),
+    rated: true,
+    goldRated: false
+  }));
+  usaGhinApiClient.getCourse.mockResolvedValue({
+    courseId: COURSE_ID,
+    tees: [
+      { teeId: 100, courseRating: 73.1, slope: 135 },
+      { teeId: 200, courseRating: 70.2, slope: 124 }
+    ]
+  });
+
+  const result = await getOrFetchCourse(COURSE_ID, { syncMirror: true });
+
+  expect(usaGhinApiClient.getCourse).toHaveBeenCalledTimes(1);
+  expect(result.source).toBe('usga_ratings');
+  expect(result.course.tees.find((tee) => tee.ghinTeeId === '200').courseRating18).toBe(70.2);
 });
 
 test('a mirror failure still fails the ratings-only load', async () => {
