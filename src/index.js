@@ -178,6 +178,7 @@ const { readAllowedOrigins } = require('./config/allowedOrigins');
 const { sendErrorReply, readCaughtErrorReply } = require('./utils/errorReplies');
 const { startReconciliationScheduler } = safeRequire('./services/reconciliationScheduler');
 const { startRatingsExpiryScheduler } = safeRequire('./services/ratingsExpiryScheduler');
+const { startTeeIdCheckScheduler } = safeRequire('./services/teeIdCheckScheduler');
 const courseCachePolicy = safeRequire('./services/courseCachePolicy');
 const { getRuntimeInfo } = safeRequire('./utils/runtimeInfo');
 
@@ -418,6 +419,7 @@ async function bootstrap() {
     const dbConfigured = Boolean(process.env.GHIN_CACHE_DB_SERVER && process.env.GHIN_CACHE_DB_NAME);
     const reconciliationScheduler = startReconciliationScheduler();
     const ratingsExpiryScheduler = startRatingsExpiryScheduler();
+    const teeIdCheckScheduler = startTeeIdCheckScheduler();
     const runtimeInfo = getRuntimeInfo();
     const startupDurationMs = getStartupElapsedMs();
     const bindDurationMs = Date.now() - listenBindStartedMs;
@@ -443,6 +445,7 @@ async function bootstrap() {
       nextReconciliationRunAtUtc: reconciliationScheduler?.nextRunAtUtc || null,
       ratingsExpirySchedulerEnabled: Boolean(ratingsExpiryScheduler?.enabled),
       nextRatingsExpiryRunAtUtc: ratingsExpiryScheduler?.nextRunAtUtc || null,
+      teeIdCheckSchedulerEnabled: teeIdCheckScheduler.enabled,
       deployment: runtimeInfo
     });
     logger.info(`✅ GHIN Middleware API listening on port ${PORT}`);

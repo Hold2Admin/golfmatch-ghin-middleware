@@ -2239,6 +2239,34 @@ async function mirrorNullRatingsToGolfDb(courseId) {
   return readCallbackReply(response, 'Null-ratings mirror callback');
 }
 
+// USGA course ids players are headed to or just played (drafts, recent and future games,
+// current events, open or claimed trip packs), from the app's callback; for the nightly tee id check.
+async function listUpcomingPlayGolfDbCourseIds() {
+  const callbackUrl = process.env.GHIN_IMPORT_CALLBACK_URL;
+  const callbackApiKey = process.env.GHIN_MIDDLEWARE_API_KEY;
+  if (!callbackUrl) {
+    throw new Error('GHIN_IMPORT_CALLBACK_URL is required to list upcoming-play courses.');
+  }
+  if (!callbackApiKey) {
+    throw new Error('GHIN_MIDDLEWARE_API_KEY is required to list upcoming-play courses.');
+  }
+
+  const response = await runWithMirrorCallbackSlot(async () => fetch(callbackUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': callbackApiKey
+    },
+    body: JSON.stringify({ mode: 'list-upcoming-play-course-ids' })
+  }));
+
+  const reply = await readCallbackReply(response, 'List-upcoming-play GolfDB callback');
+  if (!Array.isArray(reply.courseIds)) {
+    throw new Error('List-upcoming-play GolfDB callback reply has no courseIds array');
+  }
+  return reply.courseIds.map(readCourseId);
+}
+
 async function listRatedGolfDbCourseIds(options = {}) {
   const callbackUrl = process.env.GHIN_IMPORT_CALLBACK_URL;
   const callbackApiKey = process.env.GHIN_MIDDLEWARE_API_KEY;
@@ -2483,6 +2511,8 @@ module.exports = {
   nullCacheDbTeeRatings,
   mirrorNullRatingsToGolfDb,
   listRatedGolfDbCourseIds,
+  listUpcomingPlayGolfDbCourseIds,
+  readCourseCacheSnapshot,
   reconcileOrphanGolfDbRatings,
   markCourseCacheInvalidated,
   buildCacheUpsertPayload,
