@@ -2115,9 +2115,15 @@ async function getOrFetchCourseTimed(courseId, options, timing) {
       fromRecon: Boolean(options.fromRecon)
     };
 
+    // Ratings-only updates tees by USGA tee id and never adds one. When USGA re-issues tee ids
+    // (Lakewood Golf Club - Dogwood 37054, 11/29/26: 12 of 14 tees), only a full sync writes the
+    // new tees; ratings-only would leave them unrated and the app drops unrated tees.
+    const cachedTeeIds = new Set(snapshot.tees.map((tee) => String(tee.teeId)));
+    const usgaTeeIdsAllCached = course.tees.every((tee) => cachedTeeIds.has(String(tee.teeId)));
     const useRatingsOnly = courseCachePolicy.isDayTtlMode()
       && hasPublic
-      && !fullSync;
+      && !fullSync
+      && usgaTeeIdsAllCached;
 
     if (useRatingsOnly) {
       timing.path = 'usga_ratings_only';
