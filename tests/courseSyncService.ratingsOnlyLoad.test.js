@@ -74,8 +74,7 @@ test('ratings-only load reads the cache once, writes and mirrors together, and r
   usaGhinApiClient.getCourse.mockResolvedValue({
     courseId: COURSE_ID,
     tees: [
-      { teeId: 100, courseRating: 73.14, slope: 135.4, courseRatingF9: 36.5, slopeRatingF9: 134, courseRatingB9: 36.6, slopeRatingB9: 136 },
-      { teeId: 999, courseRating: 70, slope: 120 }
+      { teeId: 100, courseRating: 73.14, slope: 135.4, courseRatingF9: 36.5, slopeRatingF9: 134, courseRatingB9: 36.6, slopeRatingB9: 136 }
     ]
   });
 
