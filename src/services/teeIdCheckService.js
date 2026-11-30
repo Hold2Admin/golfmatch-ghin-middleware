@@ -11,8 +11,10 @@ const {
   readCourseCacheSnapshot,
   processCourseSync,
   getReconciliationCandidateCourseIds,
-  listUpcomingPlayGolfDbCourseIds
+  listUpcomingPlayGolfDbCourseIds,
+  validateCourseForSync
 } = require('./courseSyncService');
+const { prepareCourseForImport } = require('./courseImportPreparation');
 
 const logger = createLogger('teeIdCheckService');
 
@@ -53,7 +55,11 @@ async function checkCourseTeeIds(courseId) {
     return { courseId, status: 'not_found' };
   }
 
-  const usgaIds = teeIdSet(course.tees);
+  // Compare the tees the import keeps, not USGA's raw list: the sync drops tees USGA posts
+  // without holes (Sea Pines Resort - Heron Point 8221, Orange 847787/847788, 11/30/26), so the
+  // raw list never matches the cache and the course re-synced as "changed" every night.
+  const prepared = await prepareCourseForImport(course, validateCourseForSync, { client: usaGhinApiClient });
+  const usgaIds = teeIdSet(prepared.course.tees);
   const cachedIds = teeIdSet(snapshot.tees);
   if (snapshot.exists && sameTeeIds(usgaIds, cachedIds)) {
     return { courseId, status: 'same' };
