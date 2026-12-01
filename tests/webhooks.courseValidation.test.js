@@ -5,6 +5,7 @@ const mockLoadSecrets = jest.fn();
 const mockGetOrFetchCourse = jest.fn();
 const mockMarkCourseCacheInvalidated = jest.fn();
 const mockEmitGrokBotEvent = jest.fn();
+const mockRetireCourse = jest.fn();
 
 jest.mock('../src/config/secrets', () => ({
   loadSecrets: (...args) => mockLoadSecrets(...args)
@@ -19,11 +20,13 @@ jest.mock('../src/services/courseSyncService', () => {
   return {
     ...actual,
     getOrFetchCourse: (...args) => mockGetOrFetchCourse(...args),
-    markCourseCacheInvalidated: (...args) => mockMarkCourseCacheInvalidated(...args)
+    markCourseCacheInvalidated: (...args) => mockMarkCourseCacheInvalidated(...args),
+    retireCourse: (...args) => mockRetireCourse(...args)
   };
 });
 
 const { COURSE_VALIDATION_FAILED_CODE, validateCourseForSync } = require('../src/services/courseSyncService');
+const { isUsgaCourseRetiredError } = require('../src/services/usaGhinApiClient');
 const webhooksRouter = require('../src/routes/webhooks');
 
 function createTestApp() {
@@ -39,6 +42,7 @@ describe('USGA course webhook async 202, dedupe, and validation handling', () =>
     mockLoadSecrets.mockResolvedValue({ GHIN_COURSE_WEBHOOK_TOKEN: 'test-token' });
     mockMarkCourseCacheInvalidated.mockResolvedValue();
     mockEmitGrokBotEvent.mockResolvedValue();
+    mockRetireCourse.mockResolvedValue({ courseId: '23737', cacheNulledTees: 4, mirror: { status: 'retired' } });
   });
 
   test('validateCourseForSync tags missing hole handicap errors with COURSE_VALIDATION_FAILED', () => {
@@ -159,5 +163,62 @@ describe('USGA course webhook async 202, dedupe, and validation handling', () =>
     await webhooksRouter.flushCourseWebhookSyncs();
     expect(mockEmitGrokBotEvent).toHaveBeenCalledTimes(1);
     expect(mockEmitGrokBotEvent.mock.calls[0][0].type).toBe('course.webhook.failed');
+  });
+
+  test('isUsgaCourseRetiredError matches only USGA 400 course_id is invalid', () => {
+    const retiredErr = Object.assign(new Error('USGA API 400 on GET /courses/23737.json'), {
+      status: 400,
+      code: 'USGA_API_REQUEST_REJECTED',
+      responsePayload: { errors: { course_id: 'is invalid' } }
+    });
+    const arrayErr = Object.assign(new Error('USGA API 400'), {
+      status: 400,
+      code: 'USGA_API_REQUEST_REJECTED',
+      responsePayload: { errors: { course_id: ['is invalid'] } }
+    });
+    const other400 = Object.assign(new Error('USGA API 400'), {
+      status: 400,
+      code: 'USGA_API_REQUEST_REJECTED',
+      responsePayload: { errors: { token: 'is invalid' } }
+    });
+    const server500 = Object.assign(new Error('USGA API 500'), {
+      status: 500,
+      code: 'USGA_API_UPSTREAM_ERROR',
+      responsePayload: { errors: { course_id: 'is invalid' } }
+    });
+
+    expect(isUsgaCourseRetiredError(retiredErr)).toBe(true);
+    expect(isUsgaCourseRetiredError(arrayErr)).toBe(true);
+    expect(isUsgaCourseRetiredError(other400)).toBe(false);
+    expect(isUsgaCourseRetiredError(server500)).toBe(false);
+    expect(isUsgaCourseRetiredError(new Error('generic'))).toBe(false);
+  });
+
+  test('background USGA 400 course_id is invalid retires the course and skips Grok Bot alert', async () => {
+    const retiredErr = Object.assign(
+      new Error('USGA API 400 on GET /courses/23737.json: {"errors":{"course_id":"is invalid"}}'),
+      {
+        status: 400,
+        code: 'USGA_API_REQUEST_REJECTED',
+        responsePayload: { errors: { course_id: 'is invalid' } }
+      }
+    );
+    mockGetOrFetchCourse.mockRejectedValue(retiredErr);
+
+    const app = createTestApp();
+    const res = await request(app)
+      .post('/api/v1/webhooks/ghin/course?token=test-token')
+      .send({
+        object_type: 'course',
+        action: 'update',
+        webhook_id: 19800003,
+        object: { id: 23737 }
+      });
+
+    expect(res.status).toBe(202);
+    await webhooksRouter.flushCourseWebhookSyncs();
+    expect(mockRetireCourse).toHaveBeenCalledTimes(1);
+    expect(mockRetireCourse).toHaveBeenCalledWith('23737');
+    expect(mockEmitGrokBotEvent).not.toHaveBeenCalled();
   });
 });

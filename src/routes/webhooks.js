@@ -4,7 +4,8 @@ const { body, query, validationResult } = require('express-validator');
 const { createLogger } = require('../utils/logger');
 const { sendErrorReply, readCaughtErrorReply, sendCaughtErrorReply } = require('../utils/errorReplies');
 const usaGhinApiClient = require('../services/usaGhinApiClient');
-const { reconcileCourses, reconcileAllCandidates, getOrFetchCourse, markCourseCacheInvalidated, purgeExpiredCacheCourses, COURSE_VALIDATION_FAILED_CODE } = require('../services/courseSyncService');
+const { reconcileCourses, reconcileAllCandidates, getOrFetchCourse, markCourseCacheInvalidated, purgeExpiredCacheCourses, retireCourse, COURSE_VALIDATION_FAILED_CODE } = require('../services/courseSyncService');
+const { isUsgaCourseRetiredError } = require('../services/usaGhinApiClient');
 const { ensureCourseWebhook, getCourseWebhookStatus, ensureGpaWebhook, getGpaWebhookStatus } = require('../services/ghinWebhookService');
 const { emitGrokBotEvent } = require('../services/grokBotEventWebhook');
 const { loadSecrets } = require('../config/secrets');
@@ -222,6 +223,41 @@ async function runCourseWebhookSyncOnce({ courseId, objectType, action, webhookI
         error: error.message
       });
       return;
+    }
+
+    if (isUsgaCourseRetiredError(error)) {
+      try {
+        const retired = await retireCourse(courseId);
+        logger.info('Retired USGA course after webhook rejected course_id as invalid', {
+          courseId,
+          objectType,
+          action,
+          webhookId,
+          cacheNulledTees: retired.cacheNulledTees,
+          mirrorStatus: retired.mirror ? retired.mirror.status : null
+        });
+        return;
+      } catch (retireError) {
+        logger.error('Failed to retire USGA course after invalid course_id webhook', {
+          courseId,
+          objectType,
+          action,
+          webhookId,
+          error: retireError.message
+        });
+        await emitGrokBotEvent({
+          type: 'course.webhook.failed',
+          meta: {
+            courseId,
+            status: 'failed',
+            httpStatus: 500,
+            code: 'COURSE_RETIRE_FAILED',
+            error: retireError.message,
+            ...reqMeta
+          }
+        });
+        return;
+      }
     }
 
     const reply = readCaughtErrorReply(error, {

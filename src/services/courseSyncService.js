@@ -2250,6 +2250,52 @@ async function mirrorNullRatingsToGolfDb(courseId) {
   return readCallbackReply(response, 'Null-ratings mirror callback');
 }
 
+async function mirrorRetireCourseToGolfDb(courseId) {
+  const callbackUrl = process.env.GHIN_IMPORT_CALLBACK_URL;
+  const callbackApiKey = process.env.GHIN_MIDDLEWARE_API_KEY;
+  const id = readCourseId(courseId);
+
+  if (!callbackUrl) {
+    throw new Error('GHIN_IMPORT_CALLBACK_URL is required to retire a GolfDB runtime course.');
+  }
+  if (!callbackApiKey) {
+    throw new Error('GHIN_MIDDLEWARE_API_KEY is required to retire a GolfDB runtime course.');
+  }
+
+  const response = await runWithMirrorCallbackSlot(async () => fetch(callbackUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': callbackApiKey
+    },
+    body: JSON.stringify({
+      retireCourse: true,
+      ghinCourseId: id
+    })
+  }));
+
+  return readCallbackReply(response, 'Retire-course mirror callback');
+}
+
+/**
+ * Marks a course retired after USGA rejects its course_id as invalid:
+ * expires the CacheDB row, clears cached ratings, and mirrors retirement to GolfDB.
+ */
+async function retireCourse(courseId, options = {}) {
+  const id = readCourseId(courseId);
+  const syncMirror = options.syncMirror !== false;
+
+  await markCourseCacheInvalidated(id);
+  const cacheNull = await nullCacheDbTeeRatings(id);
+  const mirror = syncMirror ? await mirrorRetireCourseToGolfDb(id) : null;
+
+  return {
+    courseId: id,
+    cacheNulledTees: cacheNull.nulledTees,
+    mirror
+  };
+}
+
 // USGA course ids players are headed to or just played (drafts, recent and future games,
 // current events, open or claimed trip packs), from the app's callback; for the nightly tee id check.
 async function listUpcomingPlayGolfDbCourseIds() {
@@ -2521,6 +2567,8 @@ module.exports = {
   purgeExpiredCacheCourses,
   nullCacheDbTeeRatings,
   mirrorNullRatingsToGolfDb,
+  mirrorRetireCourseToGolfDb,
+  retireCourse,
   listRatedGolfDbCourseIds,
   listUpcomingPlayGolfDbCourseIds,
   readCourseCacheSnapshot,

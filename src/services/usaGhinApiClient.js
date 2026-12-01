@@ -47,6 +47,28 @@ function buildUsgaApiError(status, method, path, responseText) {
   );
 }
 
+/**
+ * True when USGA rejected GET /courses/:id.json with HTTP 400 {"errors":{"course_id":"is invalid"}}
+ * (or array form), which USGA returns for retired/deactivated course IDs.
+ */
+function isUsgaCourseRetiredError(error) {
+  if (!error || error.code !== 'USGA_API_REQUEST_REJECTED' || Number(error.status) !== 400) {
+    return false;
+  }
+  const payload = error.responsePayload;
+  if (!payload || typeof payload !== 'object' || !payload.errors || typeof payload.errors !== 'object') {
+    return false;
+  }
+  const courseIdError = payload.errors.course_id;
+  if (typeof courseIdError === 'string') {
+    return courseIdError.trim().toLowerCase() === 'is invalid';
+  }
+  if (Array.isArray(courseIdError)) {
+    return courseIdError.some((entry) => typeof entry === 'string' && entry.trim().toLowerCase() === 'is invalid');
+  }
+  return false;
+}
+
 function getRequestTimeoutMs() {
   const timeout = Number(process.env.GHIN_API_TIMEOUT_MS || config.ghin.timeout || 10000);
   return Number.isFinite(timeout) && timeout > 0 ? timeout : 10000;
@@ -1365,6 +1387,7 @@ module.exports = {
   getGolfersBulk,
   searchGolfers,
   getCourse,
+  isUsgaCourseRetiredError,
   getCoursePostingSeason,
   getCourseLocation,
   getCourseTeePostingEligibility,
