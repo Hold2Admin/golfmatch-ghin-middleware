@@ -33,7 +33,7 @@ function createTestApp() {
   return app;
 }
 
-describe('USGA course webhook validation handling', () => {
+describe('USGA course webhook async 202, dedupe, and validation handling', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockLoadSecrets.mockResolvedValue({ GHIN_COURSE_WEBHOOK_TOKEN: 'test-token' });
@@ -74,7 +74,54 @@ describe('USGA course webhook validation handling', () => {
     expect(caught.message).toContain('missing hole handicap/allocation data');
   });
 
-  test('POST /ghin/course returns 202 ignored and skips Grok Bot alert on COURSE_VALIDATION_FAILED', async () => {
+  test('POST /ghin/course returns 202 immediately and deduplicates concurrent burst for same courseId', async () => {
+    let releaseFirstSync;
+    let callCount = 0;
+    mockGetOrFetchCourse.mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((resolve) => {
+          releaseFirstSync = () => resolve({
+            course: { courseId: '1238' },
+            source: 'usga',
+            cacheMode: 'refreshed'
+          });
+        });
+      }
+      return Promise.resolve({
+        course: { courseId: '1238' },
+        source: 'usga',
+        cacheMode: 'nochange'
+      });
+    });
+
+    const app = createTestApp();
+    const res1 = await request(app)
+      .post('/api/v1/webhooks/ghin/course?token=test-token')
+      .send({ object_type: 'course', action: 'update', webhook_id: 1, object: { id: 1238 } });
+    const res2 = await request(app)
+      .post('/api/v1/webhooks/ghin/course?token=test-token')
+      .send({ object_type: 'course', action: 'update', webhook_id: 2, object: { id: 1238 } });
+    const res3 = await request(app)
+      .post('/api/v1/webhooks/ghin/course?token=test-token')
+      .send({ object_type: 'course', action: 'update', webhook_id: 3, object: { id: 1238 } });
+
+    expect(res1.status).toBe(202);
+    expect(res1.body).toEqual({ status: 'accepted', courseId: '1238', queued: true, deduplicated: false });
+    expect(res2.status).toBe(202);
+    expect(res2.body).toEqual({ status: 'accepted', courseId: '1238', queued: true, deduplicated: true });
+    expect(res3.status).toBe(202);
+    expect(res3.body).toEqual({ status: 'accepted', courseId: '1238', queued: true, deduplicated: true });
+
+    releaseFirstSync();
+    await webhooksRouter.flushCourseWebhookSyncs();
+
+    // 1 initial sync + 1 coalesced follow-up for the burst (not 3 concurrent runs)
+    expect(mockGetOrFetchCourse).toHaveBeenCalledTimes(2);
+    expect(mockEmitGrokBotEvent).not.toHaveBeenCalled();
+  });
+
+  test('background COURSE_VALIDATION_FAILED skips Grok Bot alert', async () => {
     const validationError = new Error('GHIN course 26633 is missing hole handicap/allocation data for 54 hole rows across 3 tee set(s).');
     validationError.code = COURSE_VALIDATION_FAILED_CODE;
     validationError.failureBucket = 'missing-hole-handicap';
@@ -91,16 +138,11 @@ describe('USGA course webhook validation handling', () => {
       });
 
     expect(res.status).toBe(202);
-    expect(res.body).toEqual({
-      status: 'ignored',
-      reason: 'invalid_course_data',
-      courseId: '26633',
-      error: validationError.message
-    });
+    await webhooksRouter.flushCourseWebhookSyncs();
     expect(mockEmitGrokBotEvent).not.toHaveBeenCalled();
   });
 
-  test('POST /ghin/course still returns 500 and emits alert on unexpected failures', async () => {
+  test('background unexpected failure still emits course.webhook.failed alert', async () => {
     mockGetOrFetchCourse.mockRejectedValue(new Error('Database connection timed out'));
 
     const app = createTestApp();
@@ -113,8 +155,8 @@ describe('USGA course webhook validation handling', () => {
         object: { id: 24583 }
       });
 
-    expect(res.status).toBe(500);
-    expect(res.body.error.code).toBe('WEBHOOK_PROCESSING_ERROR');
+    expect(res.status).toBe(202);
+    await webhooksRouter.flushCourseWebhookSyncs();
     expect(mockEmitGrokBotEvent).toHaveBeenCalledTimes(1);
     expect(mockEmitGrokBotEvent.mock.calls[0][0].type).toBe('course.webhook.failed');
   });

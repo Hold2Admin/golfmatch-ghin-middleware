@@ -43,32 +43,6 @@ function getWebhookScalar(payload, keys) {
 }
 
 
-function isLikelyInternalCourseWebhookProbe(req) {
-  const ua = String(req.get('user-agent') || '').toLowerCase();
-  return (
-    ua.includes('curl/') ||
-    ua.includes('python-urllib') ||
-    ua.includes('python-requests') ||
-    ua.includes('postmanruntime') ||
-    ua.includes('insomnia')
-  );
-}
-
-async function notifyCourseWebhookEvent(type, req, meta = {}) {
-  if (isLikelyInternalCourseWebhookProbe(req)) {
-    return { ok: false, skipped: true, reason: 'internal_probe' };
-  }
-  return emitGrokBotEvent({
-    type,
-    meta: {
-      ...meta,
-      payloadKeys: Object.keys(req.body || {}),
-      userAgent: req.get('user-agent') || null,
-      ip: req.ip || null
-    }
-  });
-}
-
 const COURSE_ID_KEYS = ['CourseID', 'CourseId', 'course_id', 'courseId'];
 
 function getCourseIdFromPayload(payload) {
@@ -199,6 +173,136 @@ async function forwardWebhookPayload(callbackUrlEnvKey, payload, forwardHeaders 
   return parsed;
 }
 
+const inFlightCourseWebhookSyncs = new Map();
+
+async function runCourseWebhookSyncOnce({ courseId, objectType, action, webhookId, reqMeta }) {
+  try {
+    // Invalidate first so a failed refetch cannot leave a falsely-fresh ExpiresAt.
+    try {
+      await markCourseCacheInvalidated(courseId);
+    } catch (invalidateError) {
+      logger.warn('Course webhook invalidate skipped (course may be uncached)', {
+        courseId,
+        error: invalidateError.message
+      });
+    }
+
+    const fetchResult = await getOrFetchCourse(courseId, {
+      forceRefresh: true,
+      fromWebhook: true,
+      cacheSource: 'webhook_refetch'
+    });
+
+    if (fetchResult.notFound || !fetchResult.course) {
+      logger.warn('GHIN webhook referenced unknown course id', {
+        courseId,
+        objectType,
+        action,
+        webhookId
+      });
+      return;
+    }
+
+    logger.info('Completed GHIN course webhook sync', {
+      courseId,
+      objectType,
+      action,
+      webhookId,
+      source: fetchResult.source,
+      cacheMode: fetchResult.cacheMode
+    });
+  } catch (error) {
+    if (error && error.code === COURSE_VALIDATION_FAILED_CODE) {
+      logger.warn('Ignored GHIN course webhook with invalid upstream course data', {
+        courseId,
+        objectType,
+        action,
+        webhookId,
+        failureBucket: error.failureBucket,
+        error: error.message
+      });
+      return;
+    }
+
+    const reply = readCaughtErrorReply(error, {
+      status: 500,
+      code: 'WEBHOOK_PROCESSING_ERROR',
+      message: 'Course webhook processing failed'
+    });
+    logger.error('Course webhook processing failed', {
+      courseId,
+      objectType,
+      action,
+      webhookId,
+      status: reply.status,
+      code: reply.error.code,
+      error: error.message
+    });
+
+    await emitGrokBotEvent({
+      type: 'course.webhook.failed',
+      meta: {
+        courseId,
+        status: 'failed',
+        httpStatus: reply.status,
+        code: reply.error.code,
+        error: error.message,
+        ...reqMeta
+      }
+    });
+  }
+}
+
+function scheduleCourseWebhookSync({ courseId, objectType, action, webhookId, req }) {
+  const existing = inFlightCourseWebhookSyncs.get(courseId);
+  if (existing) {
+    existing.rerunRequested = true;
+    existing.latestMeta = { objectType, action, webhookId };
+    return { deduplicated: true };
+  }
+
+  const reqMeta = {
+    ip: req.ip,
+    userAgent: typeof req.get('user-agent') === 'string' ? req.get('user-agent') : null,
+    payloadKeys: Object.keys(req.body)
+  };
+
+  const entry = {
+    rerunRequested: false,
+    latestMeta: { objectType, action, webhookId },
+    promise: null
+  };
+
+  entry.promise = (async () => {
+    try {
+      let nextMeta = entry.latestMeta;
+      while (nextMeta) {
+        entry.rerunRequested = false;
+        await runCourseWebhookSyncOnce({
+          courseId,
+          objectType: nextMeta.objectType,
+          action: nextMeta.action,
+          webhookId: nextMeta.webhookId,
+          reqMeta
+        });
+        nextMeta = entry.rerunRequested ? entry.latestMeta : null;
+      }
+    } finally {
+      inFlightCourseWebhookSyncs.delete(courseId);
+    }
+  })();
+
+  inFlightCourseWebhookSyncs.set(courseId, entry);
+  return { deduplicated: false };
+}
+
+async function flushCourseWebhookSyncs() {
+  while (inFlightCourseWebhookSyncs.size > 0) {
+    const pending = Array.from(inFlightCourseWebhookSyncs.values()).map((entry) => entry.promise);
+    await Promise.allSettled(pending);
+  }
+}
+
 router.post(
   '/ghin/course',
   [query('token').isString().trim().notEmpty()],
@@ -212,19 +316,14 @@ router.post(
       });
     }
 
-    let objectType = null;
-    let action = null;
-    let webhookId = null;
-    let courseId = null;
-
     try {
       await ensureRuntimeSecretsLoaded();
       assertWebhookToken(req, 'GHIN_COURSE_WEBHOOK_TOKEN');
 
-      objectType = getWebhookScalar(req.body, ['object_type', 'objectType']);
-      action = getWebhookScalar(req.body, ['action', 'event', 'eventType']);
-      webhookId = getWebhookScalar(req.body, ['webhook_id', 'webhookId']);
-      courseId = getCourseIdFromPayload(req.body);
+      const objectType = getWebhookScalar(req.body, ['object_type', 'objectType']);
+      const action = getWebhookScalar(req.body, ['action', 'event', 'eventType']);
+      const webhookId = getWebhookScalar(req.body, ['webhook_id', 'webhookId']);
+      const courseId = getCourseIdFromPayload(req.body);
       if (!courseId) {
         const hasBody = Boolean(req.body && typeof req.body === 'object');
         const hasObject = Boolean(hasBody && req.body.object && typeof req.body.object === 'object');
@@ -240,85 +339,39 @@ router.post(
         return res.status(202).json({ status: 'ignored', reason: 'missing_course_id' });
       }
 
-      // Invalidate first so a failed refetch cannot leave a falsely-fresh ExpiresAt.
-      try {
-        await markCourseCacheInvalidated(courseId);
-      } catch (invalidateError) {
-        logger.warn('Course webhook invalidate skipped (course may be uncached)', {
-          courseId,
-          error: invalidateError.message
-        });
-      }
-
-      const fetchResult = await getOrFetchCourse(courseId, {
-        forceRefresh: true,
-        fromWebhook: true,
-        cacheSource: 'webhook_refetch'
+      const { deduplicated } = scheduleCourseWebhookSync({
+        courseId,
+        objectType,
+        action,
+        webhookId,
+        req
       });
-
-      if (fetchResult.notFound || !fetchResult.course) {
-        logger.warn('GHIN webhook referenced unknown course id', {
-          courseId,
-          objectType,
-          action,
-          webhookId
-        });
-        return res.status(202).json({ status: 'ignored', reason: 'course_not_found', courseId });
-      }
 
       logger.info('Accepted GHIN course webhook', {
         courseId,
         objectType,
         action,
         webhookId,
-        source: fetchResult.source,
-        cacheMode: fetchResult.cacheMode
+        deduplicated
       });
 
       return res.status(202).json({
         status: 'accepted',
         courseId,
-        mirrorStatus: 'ok',
-        source: fetchResult.source,
-        cacheMode: fetchResult.cacheMode
+        queued: true,
+        deduplicated
       });
     } catch (error) {
-      if (error && error.code === COURSE_VALIDATION_FAILED_CODE) {
-        logger.warn('Ignored GHIN course webhook with invalid upstream course data', {
-          courseId,
-          objectType,
-          action,
-          webhookId,
-          failureBucket: error.failureBucket,
-          error: error.message
-        });
-        return res.status(202).json({
-          status: 'ignored',
-          reason: 'invalid_course_data',
-          courseId,
-          error: error.message
-        });
-      }
-
       const reply = readCaughtErrorReply(error, {
         status: 500,
         code: 'WEBHOOK_PROCESSING_ERROR',
         message: 'Course webhook processing failed'
       });
-      logger.error('Course webhook processing failed', {
+      logger.error('Course webhook request rejected', {
         status: reply.status,
         code: reply.error.code,
         error: error.message
       });
-
-      await notifyCourseWebhookEvent('course.webhook.failed', req, {
-        courseId: getCourseIdFromPayload(req.body),
-        status: 'failed',
-        httpStatus: reply.status,
-        code: reply.error.code,
-        error: error.message
-      });
-
       return sendErrorReply(res, reply.status, reply.error);
     }
   }
@@ -679,4 +732,5 @@ router.post('/ghin/course/purge-expired', async (req, res) => {
 });
 
 router.getCourseIdFromPayload = getCourseIdFromPayload;
+router.flushCourseWebhookSyncs = flushCourseWebhookSyncs;
 module.exports = router;
