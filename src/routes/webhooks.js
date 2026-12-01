@@ -69,25 +69,35 @@ async function notifyCourseWebhookEvent(type, req, meta = {}) {
   });
 }
 
+const COURSE_ID_KEYS = ['CourseID', 'CourseId', 'course_id', 'courseId'];
+
 function getCourseIdFromPayload(payload) {
   if (!payload || typeof payload !== 'object') {
     return null;
   }
 
-  const direct = payload.courseId || payload.course_id || payload.CourseID;
-  if (direct) {
-    return String(direct);
+  const candidates = [
+    payload,
+    payload.object,
+    payload.object?.course,
+    payload.object?.Course,
+    payload.course,
+    payload.data
+  ];
+
+  for (const candidate of candidates) {
+    const found = getWebhookScalar(candidate, COURSE_ID_KEYS);
+    if (found) {
+      return found;
+    }
   }
 
-  const nested = payload.course?.courseId
-    || payload.course?.course_id
-    || payload.course?.CourseID
-    || payload.data?.courseId
-    || payload.data?.course_id
-    || payload.data?.CourseID;
-
-  if (nested) {
-    return String(nested);
+  const objectType = getWebhookScalar(payload, ['object_type', 'objectType']);
+  if (objectType && objectType.toLowerCase() === 'course') {
+    const objectId = getWebhookScalar(payload.object, ['id', 'ID']);
+    if (objectId) {
+      return objectId;
+    }
   }
 
   return null;
@@ -206,10 +216,21 @@ router.post(
       await ensureRuntimeSecretsLoaded();
       assertWebhookToken(req, 'GHIN_COURSE_WEBHOOK_TOKEN');
 
+      const objectType = getWebhookScalar(req.body, ['object_type', 'objectType']);
+      const action = getWebhookScalar(req.body, ['action', 'event', 'eventType']);
+      const webhookId = getWebhookScalar(req.body, ['webhook_id', 'webhookId']);
       const courseId = getCourseIdFromPayload(req.body);
       if (!courseId) {
+        const hasBody = Boolean(req.body && typeof req.body === 'object');
+        const hasObject = Boolean(hasBody && req.body.object && typeof req.body.object === 'object');
+        const payloadKeys = hasBody ? Object.keys(req.body) : [];
+        const objectKeys = hasObject ? Object.keys(req.body.object) : [];
         logger.warn('Ignored GHIN course webhook without course id', {
-          payloadKeys: Object.keys(req.body || {})
+          payloadKeys,
+          objectType,
+          action,
+          webhookId,
+          objectKeys
         });
         return res.status(202).json({ status: 'ignored', reason: 'missing_course_id' });
       }
@@ -231,21 +252,22 @@ router.post(
       });
 
       if (fetchResult.notFound || !fetchResult.course) {
-        logger.warn('GHIN webhook referenced unknown course id', { courseId });
-        await notifyCourseWebhookEvent('course.webhook.ignored', req, {
+        logger.warn('GHIN webhook referenced unknown course id', {
           courseId,
-          status: 'ignored',
-          reason: 'course_not_found'
+          objectType,
+          action,
+          webhookId
         });
         return res.status(202).json({ status: 'ignored', reason: 'course_not_found', courseId });
       }
 
-      await notifyCourseWebhookEvent('course.webhook.accepted', req, {
+      logger.info('Accepted GHIN course webhook', {
         courseId,
-        status: 'accepted',
-        source: fetchResult.source || null,
-        cacheMode: fetchResult.cacheMode || null,
-        mirrorStatus: 'ok'
+        objectType,
+        action,
+        webhookId,
+        source: fetchResult.source,
+        cacheMode: fetchResult.cacheMode
       });
 
       return res.status(202).json({
@@ -634,4 +656,5 @@ router.post('/ghin/course/purge-expired', async (req, res) => {
   }
 });
 
+router.getCourseIdFromPayload = getCourseIdFromPayload;
 module.exports = router;
