@@ -963,9 +963,16 @@ function validateCourseHoleHandicaps(course) {
   );
 }
 
+const COURSE_VALIDATION_FAILED_CODE = 'COURSE_VALIDATION_FAILED';
+
 function validateCourseForSync(course) {
-  validateCourseMirrorShape(course);
-  validateCourseHoleHandicaps(course);
+  try {
+    validateCourseMirrorShape(course);
+    validateCourseHoleHandicaps(course);
+  } catch (error) {
+    error.code = COURSE_VALIDATION_FAILED_CODE;
+    throw error;
+  }
 }
 
 async function ensureCacheTables() {
@@ -2531,5 +2538,6 @@ module.exports = {
   upsertCourseToCache,
   upsertCourseHeaderToCache,
   syncMirrorForCourse,
+  COURSE_VALIDATION_FAILED_CODE,
   validateCourseForSync
 };

@@ -4,7 +4,7 @@ const { body, query, validationResult } = require('express-validator');
 const { createLogger } = require('../utils/logger');
 const { sendErrorReply, readCaughtErrorReply, sendCaughtErrorReply } = require('../utils/errorReplies');
 const usaGhinApiClient = require('../services/usaGhinApiClient');
-const { reconcileCourses, reconcileAllCandidates, getOrFetchCourse, markCourseCacheInvalidated, purgeExpiredCacheCourses } = require('../services/courseSyncService');
+const { reconcileCourses, reconcileAllCandidates, getOrFetchCourse, markCourseCacheInvalidated, purgeExpiredCacheCourses, COURSE_VALIDATION_FAILED_CODE } = require('../services/courseSyncService');
 const { ensureCourseWebhook, getCourseWebhookStatus, ensureGpaWebhook, getGpaWebhookStatus } = require('../services/ghinWebhookService');
 const { emitGrokBotEvent } = require('../services/grokBotEventWebhook');
 const { loadSecrets } = require('../config/secrets');
@@ -212,14 +212,19 @@ router.post(
       });
     }
 
+    let objectType = null;
+    let action = null;
+    let webhookId = null;
+    let courseId = null;
+
     try {
       await ensureRuntimeSecretsLoaded();
       assertWebhookToken(req, 'GHIN_COURSE_WEBHOOK_TOKEN');
 
-      const objectType = getWebhookScalar(req.body, ['object_type', 'objectType']);
-      const action = getWebhookScalar(req.body, ['action', 'event', 'eventType']);
-      const webhookId = getWebhookScalar(req.body, ['webhook_id', 'webhookId']);
-      const courseId = getCourseIdFromPayload(req.body);
+      objectType = getWebhookScalar(req.body, ['object_type', 'objectType']);
+      action = getWebhookScalar(req.body, ['action', 'event', 'eventType']);
+      webhookId = getWebhookScalar(req.body, ['webhook_id', 'webhookId']);
+      courseId = getCourseIdFromPayload(req.body);
       if (!courseId) {
         const hasBody = Boolean(req.body && typeof req.body === 'object');
         const hasObject = Boolean(hasBody && req.body.object && typeof req.body.object === 'object');
@@ -278,6 +283,23 @@ router.post(
         cacheMode: fetchResult.cacheMode
       });
     } catch (error) {
+      if (error && error.code === COURSE_VALIDATION_FAILED_CODE) {
+        logger.warn('Ignored GHIN course webhook with invalid upstream course data', {
+          courseId,
+          objectType,
+          action,
+          webhookId,
+          failureBucket: error.failureBucket,
+          error: error.message
+        });
+        return res.status(202).json({
+          status: 'ignored',
+          reason: 'invalid_course_data',
+          courseId,
+          error: error.message
+        });
+      }
+
       const reply = readCaughtErrorReply(error, {
         status: 500,
         code: 'WEBHOOK_PROCESSING_ERROR',
