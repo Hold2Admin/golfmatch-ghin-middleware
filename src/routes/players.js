@@ -568,4 +568,62 @@ router.get(
 );
 
 
+/**
+ * GET /api/v1/players/:ghinNumber/handicap-history
+ * Thin pass-through to USGA Handicap Index revision history endpoints.
+ * Query params:
+ *   mode: "last_year" | "by_date" | "all" (required or defaults to "last_year" when omitted)
+ *   from_date, to_date (YYYY-MM-DD, used when mode=by_date)
+ *   rev_count (positive integer, optional for mode=all)
+ */
+router.get(
+  '/:ghinNumber/handicap-history',
+  [
+    ghinNumberValidator(param('ghinNumber')),
+    query('mode').optional().isIn(['last_year', 'by_date', 'all']),
+    query('from_date').optional().matches(/^\d{4}-\d{2}-\d{2}$/),
+    query('to_date').optional().matches(/^\d{4}-\d{2}-\d{2}$/),
+    query('rev_count').optional().isInt({ min: 1, max: 500 })
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return sendErrorReply(res, 400, {
+        code: 'INVALID_REQUEST',
+        message: 'Invalid handicap history request',
+        details: errors.array()
+      });
+    }
+
+    const { ghinNumber } = req.params;
+    const hasMode = typeof req.query.mode === 'string' && req.query.mode.length > 0;
+    const mode = hasMode ? req.query.mode : 'last_year';
+
+    try {
+      let result;
+      if (mode === 'by_date') {
+        const params = {};
+        if (typeof req.query.from_date === 'string') params.from_date = req.query.from_date;
+        if (typeof req.query.to_date === 'string') params.to_date = req.query.to_date;
+        result = await ghinClient.getGolferHandicapHistoryByDate(ghinNumber, params);
+      } else if (mode === 'all') {
+        const params = {};
+        if (req.query.rev_count !== undefined) params.rev_count = Number.parseInt(req.query.rev_count, 10);
+        result = await ghinClient.getGolferHandicapHistory(ghinNumber, params);
+      } else {
+        result = await ghinClient.getGolferHandicapHistoryLastYear(ghinNumber);
+      }
+      return res.json(result);
+    } catch (error) {
+      logger.error('Error fetching golfer handicap history', { ghinNumber, mode, error: error.message });
+      return sendCaughtErrorReply(res, error, {
+        status: 502,
+        code: 'GHIN_API_ERROR',
+        message: 'Failed to fetch golfer handicap history',
+        reportsRetryable: true
+      });
+    }
+  }
+);
+
 module.exports = router;

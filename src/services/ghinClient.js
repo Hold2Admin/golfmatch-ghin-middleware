@@ -471,6 +471,33 @@ async function getPlayingHandicaps(golfers = []) {
   return usaGhinApiClient.getPlayingHandicaps(golfers);
 }
 
+async function getGolferHandicapHistory(golferId, params = {}) {
+  if (config.ghin.useMock) {
+    logger.info('[MOCK] Fetching golfer handicap history', { golferId, params });
+    return { revisions: [] };
+  }
+  logger.info('[LIVE] Fetching golfer handicap history via USGA API', { golferId });
+  return usaGhinApiClient.getGolferHandicapHistory(golferId, params);
+}
+
+async function getGolferHandicapHistoryByDate(golferId, params = {}) {
+  if (config.ghin.useMock) {
+    logger.info('[MOCK] Fetching golfer handicap history by date', { golferId, params });
+    return { revisions: [] };
+  }
+  logger.info('[LIVE] Fetching golfer handicap history by date via USGA API', { golferId });
+  return usaGhinApiClient.getGolferHandicapHistoryByDate(golferId, params);
+}
+
+async function getGolferHandicapHistoryLastYear(golferId, params = {}) {
+  if (config.ghin.useMock) {
+    logger.info('[MOCK] Fetching golfer handicap history last year', { golferId, params });
+    return { revisions: [] };
+  }
+  logger.info('[LIVE] Fetching golfer handicap history last year via USGA API', { golferId });
+  return usaGhinApiClient.getGolferHandicapHistoryLastYear(golferId, params);
+}
+
 module.exports = {
   getPlayer,
   getPlayersBulk,
@@ -490,6 +517,9 @@ module.exports = {
   getScore,
   getGolferPrivacySettings,
   getGolferScores,
+  getGolferHandicapHistory,
+  getGolferHandicapHistoryByDate,
+  getGolferHandicapHistoryLastYear,
   getCourseHandicaps,
   getManualCourseHandicap,
   getPlayingHandicaps
