@@ -698,7 +698,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         YardageB9 = src.YardageB9,
         CachedAt = @cachedAt,
         UpdatedAt = GETUTCDATE()
-      FROM dbo.GHIN_Tees target
+      FROM dbo.GHIN_Tees target WITH (UPDLOCK, HOLDLOCK)
       INNER JOIN #StageTees src
         ON src.TeeId = target.TeeId
       WHERE
@@ -735,7 +735,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         src.YardageB9,
         @cachedAt
       FROM #StageTees src
-      LEFT JOIN dbo.GHIN_Tees target
+      LEFT JOIN dbo.GHIN_Tees target WITH (UPDLOCK, HOLDLOCK)
         ON target.TeeId = src.TeeId
       WHERE target.TeeId IS NULL;
 
@@ -751,7 +751,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         SlopeRatingB9 = src.SlopeRatingB9,
         CachedAt = @cachedAt,
         UpdatedAt = GETUTCDATE()
-      FROM dbo.GHIN_CourseTees target
+      FROM dbo.GHIN_CourseTees target WITH (UPDLOCK, HOLDLOCK)
       INNER JOIN #StageLinks src
         ON src.CourseId = target.CourseId
        AND src.TeeId = target.TeeId
@@ -791,7 +791,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         src.SlopeRatingB9,
         @cachedAt
       FROM #StageLinks src
-      LEFT JOIN dbo.GHIN_CourseTees target
+      LEFT JOIN dbo.GHIN_CourseTees target WITH (UPDLOCK, HOLDLOCK)
         ON target.CourseId = src.CourseId
        AND target.TeeId = src.TeeId
       WHERE target.TeeId IS NULL;
@@ -804,7 +804,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         Par = src.Par,
         Handicap = src.Handicap,
         Yardage = src.Yardage
-      FROM dbo.GHIN_Holes target
+      FROM dbo.GHIN_Holes target WITH (UPDLOCK, HOLDLOCK)
       INNER JOIN #StageHoles src
         ON src.TeeId = target.TeeId
        AND src.HoleNumber = target.HoleNumber
@@ -827,7 +827,7 @@ async function mergeCacheCourseChildren(tx, payload) {
         src.Handicap,
         src.Yardage
       FROM #StageHoles src
-      LEFT JOIN dbo.GHIN_Holes target
+      LEFT JOIN dbo.GHIN_Holes target WITH (UPDLOCK, HOLDLOCK)
         ON target.TeeId = src.TeeId
        AND target.HoleNumber = src.HoleNumber
       WHERE target.TeeId IS NULL;
@@ -852,12 +852,12 @@ async function mergeCacheCourseChildren(tx, payload) {
       WHERE src.TeeId IS NULL;
 
       DELETE target
-      FROM dbo.GHIN_Tees target
+      FROM dbo.GHIN_Tees target WITH (UPDLOCK, HOLDLOCK)
       INNER JOIN (SELECT DISTINCT TeeId FROM #RemovedLinkTees) removed
         ON removed.TeeId = target.TeeId
       WHERE NOT EXISTS (
         SELECT 1
-        FROM dbo.GHIN_CourseTees remaining
+        FROM dbo.GHIN_CourseTees remaining WITH (UPDLOCK, HOLDLOCK)
         WHERE remaining.TeeId = target.TeeId
       );
 
