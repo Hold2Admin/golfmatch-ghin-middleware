@@ -18,9 +18,12 @@ const { prepareCourseForImport } = require('./courseImportPreparation');
 
 const logger = createLogger('teeIdCheckService');
 
-// Parallel USGA calls; the USGA course API limit is 10,000 requests/minute per IP
-// (USGA-GHIN/GPA API Rate Limits, March 2026), so a steady 3 at a time stays far under it.
+// USGA lets 200 course calls a minute succeed and answers 429 past that (Sunday catalog check
+// 12/6/26: 198-200 succeeded every minute while 300-2,000 a minute were refused). Start at most
+// 150 course checks a minute so the app's own course calls keep the other 50.
 const CHECK_CONCURRENCY = 3;
+const CHECKS_PER_MINUTE = 150;
+const CHECK_START_INTERVAL_MS = 60000 / CHECKS_PER_MINUTE;
 const CATALOG_PAGE_SIZE = 500;
 const MAX_LISTED_CHANGES = 25;
 
@@ -83,11 +86,23 @@ async function checkCoursesTeeIds(courseIds) {
   const ids = Array.from(new Set(courseIds.map(String)));
   const summary = { checked: 0, same: 0, changed: 0, notFound: 0, manual: 0, failed: 0, changes: [], failures: [] };
   let cursor = 0;
+  let nextStartAt = Date.now();
+
+  // One shared start time for all workers keeps the whole check under CHECKS_PER_MINUTE.
+  async function waitForStartSlot() {
+    const startAt = Math.max(nextStartAt, Date.now());
+    nextStartAt = startAt + CHECK_START_INTERVAL_MS;
+    const delayMs = startAt - Date.now();
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
 
   async function runWorker() {
     while (cursor < ids.length) {
       const courseId = ids[cursor];
       cursor += 1;
+      await waitForStartSlot();
       try {
         const result = await checkCourseTeeIds(courseId);
         summary.checked += 1;
