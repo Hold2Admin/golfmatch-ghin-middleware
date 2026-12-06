@@ -74,6 +74,32 @@ function getRequestTimeoutMs() {
   return Number.isFinite(timeout) && timeout > 0 ? timeout : 10000;
 }
 
+// USGA answers 429 when a burst passes its rate limit (Sunday catalog tee check 12/6/26: 11,834 of
+// 13,834 courses failed in 10 minutes because every call after the first 429 failed at once).
+// Wait what USGA's Retry-After says (or back off 2s, 4s, 8s, 16s, 32s) and send the same call again;
+// after the last attempt the 429 surfaces to the caller like any other USGA error.
+const RATE_LIMIT_MAX_RETRIES = 5;
+const RATE_LIMIT_BASE_DELAY_MS = 2000;
+
+function rateLimitDelayMs(response, attempt) {
+  const retryAfterSeconds = Number(response.headers.get('retry-after'));
+  if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+    return retryAfterSeconds * 1000;
+  }
+  return RATE_LIMIT_BASE_DELAY_MS * (2 ** attempt);
+}
+
+async function fetchUsgaWithRateLimitRetry(url, options) {
+  let response = await fetchWithTimeout(url, options);
+  for (let attempt = 0; response.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES; attempt += 1) {
+    const delayMs = rateLimitDelayMs(response, attempt);
+    logger.warn('USGA rate limit (429); waiting before retry', { attempt: attempt + 1, delayMs });
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    response = await fetchWithTimeout(url, options);
+  }
+  return response;
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = getRequestTimeoutMs()) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -295,14 +321,14 @@ async function request(method, path, params = {}) {
     fetchOptions.body = JSON.stringify(params);
   }
 
-  let response = await fetchWithTimeout(url.toString(), fetchOptions);
+  let response = await fetchUsgaWithRateLimitRetry(url.toString(), fetchOptions);
 
   // Retry once on 401 — token may have expired mid-session
   if (response.status === 401) {
     _tokenCache = null;
     const freshToken = await _refreshToken();
     fetchOptions.headers.Authorization = `Bearer ${freshToken}`;
-    response = await fetchWithTimeout(url.toString(), fetchOptions);
+    response = await fetchUsgaWithRateLimitRetry(url.toString(), fetchOptions);
   }
 
   if (!response.ok) {
@@ -354,13 +380,13 @@ async function requestWithBase(method, path, params = {}, baseUrlOverride = null
     fetchOptions.body = JSON.stringify(params);
   }
 
-  let response = await fetchWithTimeout(url.toString(), fetchOptions);
+  let response = await fetchUsgaWithRateLimitRetry(url.toString(), fetchOptions);
 
   if (response.status === 401) {
     _tokenCache = null;
     const freshToken = await _refreshToken();
     fetchOptions.headers.Authorization = `Bearer ${freshToken}`;
-    response = await fetchWithTimeout(url.toString(), fetchOptions);
+    response = await fetchUsgaWithRateLimitRetry(url.toString(), fetchOptions);
   }
 
   if (!response.ok) {
